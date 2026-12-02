@@ -187,16 +187,23 @@
         if (!response.ok) throw new Error("Failed to fetch volume_calculator.py from GitHub.");
         const pythonSource = await response.text();
 
-        // Write it to Pyodide's virtual filesystem and import it
+        // Write it to Pyodide's virtual filesystem
         pyodide.FS.writeFile("volume_calculator.py", pythonSource);
-        await pyodide.runPythonAsync(`
-import volume_calculator
 
-def get_stl_volume(filepath):
-    calc = volume_calculator.STLUtils()
-    # calculate_volume returns volume in cubic units of the STL file
-    vol = calc.calculate_volume(filepath)
-    return float(vol)
+        // Stub out 'tqdm' before importing volume_calculator so it doesn't call sys.exit(1)
+        await pyodide.runPythonAsync(`
+            import sys, types
+
+            tqdm_stub = types.ModuleType("tqdm")
+            tqdm_stub.tqdm = lambda iterable=None, *args, **kwargs: iterable
+            sys.modules["tqdm"] = tqdm_stub
+
+            import volume_calculator
+
+            def get_stl_volume(filepath):
+            calc = volume_calculator.STLUtils()
+            vol = calc.calculate_volume(filepath)
+            return float(vol)
         `);
 
         statusEl.textContent = "Ready. Upload an ASCII or Binary STL file.";
