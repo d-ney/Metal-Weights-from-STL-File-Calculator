@@ -3,8 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>STL Jewelry Metal Weight Calculator</title>
-  <!-- Load Pyodide to run Python in the browser on GitHub Pages -->
+  <title>STL Jewelry Metal Weight & Value Calculator</title>
   <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
   <style>
     :root {
@@ -14,7 +13,9 @@
       --text: #f8fafc;
       --muted: #94a3b8;
       --accent: #38bdf8;
-      --accent-hover: #0284c7;
+      --ok: #4ade80;
+      --warn: #facc15;
+      --err: #f87171;
     }
     * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     body {
@@ -25,10 +26,7 @@
       display: flex;
       justify-content: center;
     }
-    .container {
-      max-width: 760px;
-      width: 100%;
-    }
+    .container { max-width: 860px; width: 100%; }
     h1 { margin-top: 0; font-size: 1.75rem; }
     p.subtitle { color: var(--muted); margin-bottom: 1.5rem; }
     .card {
@@ -41,7 +39,7 @@
     .drop-zone {
       border: 2px dashed var(--border);
       border-radius: 8px;
-      padding: 2.5rem 1rem;
+      padding: 2rem 1rem;
       text-align: center;
       cursor: pointer;
       transition: border-color 0.2s, background 0.2s;
@@ -57,19 +55,45 @@
       margin-top: 1rem;
       flex-wrap: wrap;
     }
-    select {
+    select, input[type="number"] {
       background: var(--bg);
       color: var(--text);
       border: 1px solid var(--border);
-      padding: 0.5rem 0.75rem;
+      padding: 0.45rem 0.65rem;
       border-radius: 6px;
-      font-size: 0.95rem;
+      font-size: 0.92rem;
     }
-    .status {
-      font-size: 0.9rem;
-      color: var(--accent);
-      margin-bottom: 1rem;
+    input[type="number"] { width: 110px; }
+    button {
+      background: var(--accent);
+      color: #082f49;
+      border: none;
+      padding: 0.5rem 0.9rem;
+      border-radius: 6px;
+      font-weight: 600;
+      cursor: pointer;
     }
+    button:hover { opacity: 0.9; }
+    .prices-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 0.85rem;
+      margin-top: 1rem;
+    }
+    .price-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.75rem;
+    }
+    .price-box label {
+      display: block;
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-bottom: 0.35rem;
+    }
+    .status { font-size: 0.9rem; color: var(--accent); margin-bottom: 0.75rem; }
+    .price-note { font-size: 0.82rem; color: var(--muted); margin-top: 0.75rem; }
     .summary-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -83,31 +107,29 @@
       border: 1px solid var(--border);
     }
     .stat-label { font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
-    .stat-value { font-size: 1.4rem; font-weight: 700; margin-top: 0.25rem; }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-    }
+    .stat-value { font-size: 1.35rem; font-weight: 700; margin-top: 0.25rem; }
+    table { width: 100%; border-collapse: collapse; }
     th, td {
       text-align: left;
-      padding: 0.85rem 1rem;
+      padding: 0.8rem 0.85rem;
       border-bottom: 1px solid var(--border);
     }
-    th { color: var(--muted); font-weight: 600; font-size: 0.85rem; text-transform: uppercase; }
-    td.weight { font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
-    td.density { color: var(--muted); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+    th { color: var(--muted); font-weight: 600; font-size: 0.8rem; text-transform: uppercase; }
+    td.num { font-variant-numeric: tabular-nums; }
+    td.weight { font-weight: 700; color: var(--accent); }
+    td.value { font-weight: 700; color: var(--ok); }
     .hidden { display: none; }
   </style>
 </head>
 <body>
   <div class="container">
-    <h1>STL Precious Metal Weight Calculator</h1>
+    <h1>STL Jewelry Metal Weight & Value Calculator</h1>
     <p class="subtitle">
-      Powered by <code>mcanet/STL-Volume-Model-Calculator</code> running client-side via WebAssembly.
+      Calculates cubic volume via <code>mcanet/STL-Volume-Model-Calculator</code> in Pyodide and estimates weight & melt value using spot or futures pricing.
     </p>
 
     <div class="card">
-      <div id="status" class="status">Initializing Python runtime & fetching mcanet volume calculator...</div>
+      <div id="status" class="status">Initializing Python runtime...</div>
 
       <div id="dropZone" class="drop-zone">
         <strong>Click to choose an .STL file</strong> or drag and drop it here
@@ -115,12 +137,59 @@
       </div>
 
       <div class="controls">
-        <label for="unitSelect">STL File Units:</label>
+        <label for="unitSelect">STL Units:</label>
         <select id="unitSelect">
-          <option value="mm" selected>Millimeters (mm) — Standard CAD/Jewelry</option>
+          <option value="mm" selected>Millimeters (mm)</option>
           <option value="cm">Centimeters (cm)</option>
           <option value="in">Inches (in)</option>
         </select>
+
+        <label for="priceBasis">Price Basis:</label>
+        <select id="priceBasis">
+          <option value="spot" selected>Spot Price ($/troy oz)</option>
+          <option value="futures">Futures Price ($/troy oz)</option>
+        </select>
+
+        <button type="button" id="refreshPricesBtn">Refresh Live Prices</button>
+      </div>
+
+      <div class="prices-grid">
+        <div class="price-box">
+          <label for="goldSpot">Gold Spot ($/oz)</label>
+          <input type="number" id="goldSpot" step="0.01" value="3656.00" />
+        </div>
+        <div class="price-box">
+          <label for="goldFutures">Gold Futures ($/oz)</label>
+          <input type="number" id="goldFutures" step="0.01" value="3600.40" />
+        </div>
+        <div class="price-box">
+          <label for="silverSpot">Silver Spot ($/oz)</label>
+          <input type="number" id="silverSpot" step="0.01" value="44.00" />
+        </div>
+        <div class="price-box">
+          <label for="silverFutures">Silver Futures ($/oz)</label>
+          <input type="number" id="silverFutures" step="0.01" value="42.00" />
+        </div>
+        <div class="price-box">
+          <label for="platSpot">Platinum Spot ($/oz)</label>
+          <input type="number" id="platSpot" step="0.01" value="1335.00" />
+        </div>
+        <div class="price-box">
+          <label for="platFutures">Platinum Futures ($/oz)</label>
+          <input type="number" id="platFutures" step="0.01" value="1287.60" />
+        </div>
+        <div class="price-box">
+          <label for="brassRate">Brass Rate ($/g)</label>
+          <input type="number" id="brassRate" step="0.001" value="0.015" />
+        </div>
+        <div class="price-box">
+          <label for="bronzeRate">White Bronze Rate ($/g)</label>
+          <input type="number" id="bronzeRate" step="0.001" value="0.018" />
+        </div>
+      </div>
+
+      <div id="priceStatus" class="price-note">
+        Using baseline market prices (Dec 2, 2026). Click "Refresh Live Prices" to query public spot endpoints or edit any box manually.
       </div>
     </div>
 
@@ -145,7 +214,9 @@
           <tr>
             <th>Metal / Alloy</th>
             <th>Density (g/cm³)</th>
-            <th>Estimated Weight (g)</th>
+            <th>Est. Weight (g)</th>
+            <th>Unit Price</th>
+            <th>Est. Metal Value</th>
           </tr>
         </thead>
         <tbody id="metalTableBody"></tbody>
@@ -154,17 +225,16 @@
   </div>
 
   <script>
-    // Standard jewelry casting densities (g/cm³)
-    // Note: Gold_14K, Gold_18K, and Brass values align with mcanet's material table;
-    // Sterling Silver, 22K Gold, White Bronze, and Platinum are added for jewelry casting.
+    const TROY_OZ_GRAMS = 31.1034768;
+
     const METALS = [
-      { name: "Sterling Silver (.925)", density: 10.36 },
-      { name: "14K Gold (Yellow)", density: 13.07 },
-      { name: "18K Gold (Yellow)", density: 15.58 },
-      { name: "22K Gold", density: 17.70 },
-      { name: "Brass", density: 8.50 },
-      { name: "White Bronze", density: 8.80 },
-      { name: "Platinum (.950)", density: 21.45 }
+      { id: "sterling", name: "Sterling Silver (.925)", density: 10.36, type: "silver", purity: 0.925 },
+      { id: "gold14", name: "14K Gold", density: 13.07, type: "gold", purity: 14 / 24 },
+      { id: "gold18", name: "18K Gold", density: 15.58, type: "gold", purity: 18 / 24 },
+      { id: "gold22", name: "22K Gold", density: 17.70, type: "gold", purity: 22 / 24 },
+      { id: "brass", name: "Brass", density: 8.50, type: "brass", purity: 1.0 },
+      { id: "white_bronze", name: "White Bronze", density: 8.80, type: "bronze", purity: 1.0 },
+      { id: "platinum", name: "Platinum (.950)", density: 21.45, type: "platinum", purity: 0.950 }
     ];
 
     let pyodide = null;
@@ -172,26 +242,89 @@
     let lastFileName = "";
 
     const statusEl = document.getElementById("status");
+    const priceStatusEl = document.getElementById("priceStatus");
     const dropZone = document.getElementById("dropZone");
     const fileInput = document.getElementById("fileInput");
     const unitSelect = document.getElementById("unitSelect");
+    const priceBasisEl = document.getElementById("priceBasis");
     const resultsCard = document.getElementById("resultsCard");
+
+    function getPricePerGram(metal) {
+      const basis = priceBasisEl.value;
+      const gSpot = parseFloat(document.getElementById("goldSpot").value) || 0;
+      const gFut = parseFloat(document.getElementById("goldFutures").value) || 0;
+      const sSpot = parseFloat(document.getElementById("silverSpot").value) || 0;
+      const sFut = parseFloat(document.getElementById("silverFutures").value) || 0;
+      const pSpot = parseFloat(document.getElementById("platSpot").value) || 0;
+      const pFut = parseFloat(document.getElementById("platFutures").value) || 0;
+      const brassG = parseFloat(document.getElementById("brassRate").value) || 0;
+      const bronzeG = parseFloat(document.getElementById("bronzeRate").value) || 0;
+
+      if (metal.type === "gold") {
+        const ozPrice = basis === "futures" ? gFut : gSpot;
+        return (ozPrice / TROY_OZ_GRAMS) * metal.purity;
+      }
+      if (metal.type === "silver") {
+        const ozPrice = basis === "futures" ? sFut : sSpot;
+        return (ozPrice / TROY_OZ_GRAMS) * metal.purity;
+      }
+      if (metal.type === "platinum") {
+        const ozPrice = basis === "futures" ? pFut : pSpot;
+        return (ozPrice / TROY_OZ_GRAMS) * metal.purity;
+      }
+      if (metal.type === "brass") return brassG;
+      if (metal.type === "bronze") return bronzeG;
+      return 0;
+    }
+
+    async function fetchLivePrices() {
+      priceStatusEl.textContent = "Checking live metal endpoints...";
+      priceStatusEl.style.color = "#38bdf8";
+
+      // Public unauthenticated spot feed attempt (falls back cleanly if blocked or rate-limited)
+      try {
+        const res = await fetch("https://api.gold-api.com/price/XAU", { cache: "no-store" });
+        if (res.ok) {
+          const xau = await res.json();
+          if (xau && typeof xau.price === "number") {
+            document.getElementById("goldSpot").value = xau.price.toFixed(2);
+          }
+        }
+        const resAg = await fetch("https://api.gold-api.com/price/XAG", { cache: "no-store" });
+        if (resAg.ok) {
+          const xag = await resAg.json();
+          if (xag && typeof xag.price === "number") {
+            document.getElementById("silverSpot").value = xag.price.toFixed(2);
+          }
+        }
+        const resPt = await fetch("https://api.gold-api.com/price/XPT", { cache: "no-store" });
+        if (resPt.ok) {
+          const xpt = await resPt.json();
+          if (xpt && typeof xpt.price === "number") {
+            document.getElementById("platSpot").value = xpt.price.toFixed(2);
+          }
+        }
+        priceStatusEl.textContent = "Updated spot prices where endpoints responded. Futures & base alloys remain editable.";
+        priceStatusEl.style.color = "#4ade80";
+      } catch (err) {
+        priceStatusEl.textContent = "Live endpoint blocked or offline; using current/manual spot & futures prices.";
+        priceStatusEl.style.color = "#facc15";
+      }
+      renderResults();
+    }
 
     async function initPyodideAndPackage() {
       try {
         pyodide = await loadPyodide();
 
-        // Fetch mcanet's volume_calculator.py with cache-busting
         const rawUrl = "https://raw.githubusercontent.com/mcanet/STL-Volume-Model-Calculator/master/volume_calculator.py?t=" + Date.now();
         const response = await fetch(rawUrl, { cache: "no-store" });
         if (!response.ok) throw new Error("Failed to fetch volume_calculator.py from GitHub.");
         const pythonSource = await response.text();
-
         pyodide.FS.writeFile("volume_calculator.py", pythonSource);
 
-        // Auto-stub any missing CLI display packages (tqdm, rich, etc.) before importing volume_calculator
         const initScript = [
-          "import sys, types, importlib.abc, importlib.machinery",
+          "import sys, types, importlib.abc, importlib.machinery, struct, re",
           "",
           "class _DummyObj:",
           "    def __init__(self, *args, **kwargs): pass",
@@ -216,9 +349,7 @@
           "    def exec_module(self, module): pass",
           "",
           "sys.meta_path.append(_FallbackFinder())",
-          "",
           "import volume_calculator",
-          "import struct, re",
           "",
           "def _raw_stl_volume(filepath):",
           "    with open(filepath, 'rb') as f:",
@@ -279,16 +410,17 @@
 
         statusEl.textContent = "Ready. Upload an ASCII or Binary STL file.";
         statusEl.style.color = "#4ade80";
+        await fetchLivePrices();
       } catch (err) {
         statusEl.textContent = "Error loading Python environment: " + err.message;
         statusEl.style.color = "#f87171";
         console.error(err);
       }
     }
+
     function renderResults() {
       if (lastVolumeRaw === null) return;
 
-      // Convert raw STL cubic units into cm³ (1 cm³ = 1,000 mm³)
       const unit = unitSelect.value;
       let volumeCm3 = lastVolumeRaw;
       if (unit === "mm") {
@@ -296,7 +428,6 @@
       } else if (unit === "in") {
         volumeCm3 = lastVolumeRaw * 16.387064;
       }
-
       const volumeMm3 = volumeCm3 * 1000.0;
 
       document.getElementById("fileName").textContent = lastFileName;
@@ -308,11 +439,16 @@
 
       METALS.forEach(metal => {
         const weightGrams = volumeCm3 * metal.density;
+        const pricePerGram = getPricePerGram(metal);
+        const totalValue = weightGrams * pricePerGram;
+
         const tr = document.createElement("tr");
         tr.innerHTML = `
           <td>${metal.name}</td>
-          <td class="density">${metal.density.toFixed(2)}</td>
-          <td class="weight">${weightGrams.toFixed(2)} g</td>
+          <td class="num">${metal.density.toFixed(2)}</td>
+          <td class="num weight">${weightGrams.toFixed(2)} g</td>
+          <td class="num">$${pricePerGram.toFixed(2)}/g</td>
+          <td class="num value">$${totalValue.toFixed(2)}</td>
         `;
         tbody.appendChild(tr);
       });
@@ -328,14 +464,10 @@
       try {
         const arrayBuffer = await file.arrayBuffer();
         const uint8View = new Uint8Array(arrayBuffer);
-
-        // Save uploaded STL into Pyodide's virtual filesystem
         const tempPath = "/tmp/uploaded_model.stl";
         pyodide.FS.writeFile(tempPath, uint8View);
 
-        // Execute mcanet's STLUtils.calculate_volume()
         const rawVol = await pyodide.runPythonAsync(`get_stl_volume("${tempPath}")`);
-
         lastVolumeRaw = Math.abs(rawVol);
         lastFileName = file.name;
         renderResults();
@@ -349,10 +481,15 @@
       }
     }
 
-    // UI Event Listeners
     dropZone.addEventListener("click", () => fileInput.click());
     fileInput.addEventListener("change", (e) => handleFile(e.target.files[0]));
     unitSelect.addEventListener("change", renderResults);
+    priceBasisEl.addEventListener("change", renderResults);
+    document.getElementById("refreshPricesBtn").addEventListener("click", fetchLivePrices);
+
+    document.querySelectorAll(".prices-grid input").forEach(inp => {
+      inp.addEventListener("input", renderResults);
+    });
 
     dropZone.addEventListener("dragover", (e) => {
       e.preventDefault();
@@ -362,9 +499,7 @@
     dropZone.addEventListener("drop", (e) => {
       e.preventDefault();
       dropZone.classList.remove("dragover");
-      if (e.dataTransfer.files.length) {
-        handleFile(e.dataTransfer.files[0]);
-      }
+      if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
     });
 
     initPyodideAndPackage();
