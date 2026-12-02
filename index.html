@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>STL Jewelry Metal Weight Calculator</title>
+  <!-- Load Pyodide to run Python in the browser on GitHub Pages -->
+  <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-hover: #0284c7;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      margin: 0;
+      padding: 2rem 1rem;
+      display: flex;
+      justify-content: center;
+    }
+    .container {
+      max-width: 760px;
+      width: 100%;
+    }
+    h1 { margin-top: 0; font-size: 1.75rem; }
+    p.subtitle { color: var(--muted); margin-bottom: 1.5rem; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.5rem;
+      margin-bottom: 1.5rem;
+    }
+    .drop-zone {
+      border: 2px dashed var(--border);
+      border-radius: 8px;
+      padding: 2.5rem 1rem;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+    }
+    .drop-zone:hover, .drop-zone.dragover {
+      border-color: var(--accent);
+      background: rgba(56, 189, 248, 0.05);
+    }
+    .controls {
+      display: flex;
+      gap: 1rem;
+      align-items: center;
+      margin-top: 1rem;
+      flex-wrap: wrap;
+    }
+    select {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 0.5rem 0.75rem;
+      border-radius: 6px;
+      font-size: 0.95rem;
+    }
+    .status {
+      font-size: 0.9rem;
+      color: var(--accent);
+      margin-bottom: 1rem;
+    }
+    .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 1rem;
+      margin-bottom: 1.5rem;
+    }
+    .stat-box {
+      background: var(--bg);
+      padding: 1rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+    .stat-label { font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+    .stat-value { font-size: 1.4rem; font-weight: 700; margin-top: 0.25rem; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    th, td {
+      text-align: left;
+      padding: 0.85rem 1rem;
+      border-bottom: 1px solid var(--border);
+    }
+    th { color: var(--muted); font-weight: 600; font-size: 0.85rem; text-transform: uppercase; }
+    td.weight { font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+    td.density { color: var(--muted); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>STL Precious Metal Weight Calculator</h1>
+    <p class="subtitle">
+      Powered by <code>mcanet/STL-Volume-Model-Calculator</code> running client-side via WebAssembly.
+    </p>
+
+    <div class="card">
+      <div id="status" class="status">Initializing Python runtime & fetching mcanet volume calculator...</div>
+
+      <div id="dropZone" class="drop-zone">
+        <strong>Click to choose an .STL file</strong> or drag and drop it here
+        <input type="file" id="fileInput" accept=".stl" hidden />
+      </div>
+
+      <div class="controls">
+        <label for="unitSelect">STL File Units:</label>
+        <select id="unitSelect">
+          <option value="mm" selected>Millimeters (mm) — Standard CAD/Jewelry</option>
+          <option value="cm">Centimeters (cm)</option>
+          <option value="in">Inches (in)</option>
+        </select>
+      </div>
+    </div>
+
+    <div id="resultsCard" class="card hidden">
+      <div class="summary-grid">
+        <div class="stat-box">
+          <div class="stat-label">File Name</div>
+          <div class="stat-value" id="fileName" style="font-size: 1.05rem; word-break: break-all;">—</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Volume (cm³)</div>
+          <div class="stat-value" id="volCm3">—</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Volume (mm³)</div>
+          <div class="stat-value" id="volMm3">—</div>
+        </div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Metal / Alloy</th>
+            <th>Density (g/cm³)</th>
+            <th>Estimated Weight (g)</th>
+          </tr>
+        </thead>
+        <tbody id="metalTableBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    // Standard jewelry casting densities (g/cm³)
+    // Note: Gold_14K, Gold_18K, and Brass values align with mcanet's material table;
+    // Sterling Silver, 22K Gold, White Bronze, and Platinum are added for jewelry casting.
+    const METALS = [
+      { name: "Sterling Silver (.925)", density: 10.36 },
+      { name: "14K Gold (Yellow)", density: 13.07 },
+      { name: "18K Gold (Yellow)", density: 15.58 },
+      { name: "22K Gold", density: 17.70 },
+      { name: "Brass", density: 8.50 },
+      { name: "White Bronze", density: 8.80 },
+      { name: "Platinum (.950)", density: 21.45 }
+    ];
+
+    let pyodide = null;
+    let lastVolumeRaw = null;
+    let lastFileName = "";
+
+    const statusEl = document.getElementById("status");
+    const dropZone = document.getElementById("dropZone");
+    const fileInput = document.getElementById("fileInput");
+    const unitSelect = document.getElementById("unitSelect");
+    const resultsCard = document.getElementById("resultsCard");
+
+    async function initPyodideAndPackage() {
+      try {
+        pyodide = await loadPyodide();
+
+        // Fetch mcanet's volume_calculator.py directly from GitHub
+        const rawUrl = "https://raw.githubusercontent.com/mcanet/STL-Volume-Model-Calculator/master/volume_calculator.py";
+        const response = await fetch(rawUrl);
+        if (!response.ok) throw new Error("Failed to fetch volume_calculator.py from GitHub.");
+        const pythonSource = await response.text();
+
+        // Write it to Pyodide's virtual filesystem and import it
+        pyodide.FS.writeFile("volume_calculator.py", pythonSource);
+        await pyodide.runPythonAsync(`
+import volume_calculator
+
+def get_stl_volume(filepath):
+    calc = volume_calculator.STLUtils()
+    # calculate_volume returns volume in cubic units of the STL file
+    vol = calc.calculate_volume(filepath)
+    return float(vol)
+        `);
+
+        statusEl.textContent = "Ready. Upload an ASCII or Binary STL file.";
+        statusEl.style.color = "#4ade80";
+      } catch (err) {
+        statusEl.textContent = "Error loading Python environment: " + err.message;
+        statusEl.style.color = "#f87171";
+        console.error(err);
+      }
+    }
+
+    function renderResults() {
+      if (lastVolumeRaw === null) return;
+
+      // Convert raw STL cubic units into cm³ (1 cm³ = 1,000 mm³)
+      const unit = unitSelect.value;
+      let volumeCm3 = lastVolumeRaw;
+      if (unit === "mm") {
+        volumeCm3 = lastVolumeRaw / 1000.0;
+      } else if (unit === "in") {
+        volumeCm3 = lastVolumeRaw * 16.387064;
+      }
+
+      const volumeMm3 = volumeCm3 * 1000.0;
+
+      document.getElementById("fileName").textContent = lastFileName;
+      document.getElementById("volCm3").textContent = volumeCm3.toFixed(4) + " cm³";
+      document.getElementById("volMm3").textContent = volumeMm3.toFixed(2) + " mm³";
+
+      const tbody = document.getElementById("metalTableBody");
+      tbody.innerHTML = "";
+
+      METALS.forEach(metal => {
+        const weightGrams = volumeCm3 * metal.density;
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${metal.name}</td>
+          <td class="density">${metal.density.toFixed(2)}</td>
+          <td class="weight">${weightGrams.toFixed(2)} g</td>
+        `;
+        tbody.appendChild(tr);
+      });
+
+      resultsCard.classList.remove("hidden");
+    }
+
+    async function handleFile(file) {
+      if (!file || !pyodide) return;
+      statusEl.textContent = `Calculating volume for ${file.name}...`;
+      statusEl.style.color = "#38bdf8";
+
+      try {
+        const arrayBuffer = await file.arrayBuffer();
+        const uint8View = new Uint8Array(arrayBuffer);
+
+        // Save uploaded STL into Pyodide's virtual filesystem
+        const tempPath = "/tmp/uploaded_model.stl";
+        pyodide.FS.writeFile(tempPath, uint8View);
+
+        // Execute mcanet's STLUtils.calculate_volume()
+        const rawVol = await pyodide.runPythonAsync(`get_stl_volume("${tempPath}")`);
+
+        lastVolumeRaw = Math.abs(rawVol);
+        lastFileName = file.name;
+        renderResults();
+
+        statusEl.textContent = "Calculation complete.";
+        statusEl.style.color = "#4ade80";
+      } catch (err) {
+        statusEl.textContent = "Failed to parse STL file: " + err.message;
+        statusEl.style.color = "#f87171";
+        console.error(err);
+      }
+    }
+
+    // UI Event Listeners
+    dropZone.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", (e) => handleFile(e.target.files[0]));
+    unitSelect.addEventListener("change", renderResults);
+
+    dropZone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropZone.classList.add("dragover");
+    });
+    dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
+    dropZone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropZone.classList.remove("dragover");
+      if (e.dataTransfer.files.length) {
+        handleFile(e.dataTransfer.files[0]);
+      }
+    });
+
+    initPyodideAndPackage();
+  </script>
+</body>
+</html>
