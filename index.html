@@ -26,7 +26,7 @@
       display: flex;
       justify-content: center;
     }
-    .container { max-width: 920px; width: 100%; }
+    .container { max-width: 960px; width: 100%; }
     h1 { margin-top: 0; font-size: 1.75rem; }
     p.subtitle { color: var(--muted); margin-bottom: 1.5rem; }
     .card {
@@ -54,11 +54,6 @@
       align-items: center;
       margin-top: 1rem;
       flex-wrap: wrap;
-    }
-    .control-group {
-      display: flex;
-      align-items: center;
-      gap: 0.45rem;
     }
     select, input[type="number"] {
       background: var(--bg);
@@ -123,7 +118,7 @@
     th { color: var(--muted); font-weight: 600; font-size: 0.8rem; text-transform: uppercase; }
     td.num { font-variant-numeric: tabular-nums; }
     td.weight { font-weight: 700; color: var(--accent); }
-    td.priced-weight { color: var(--text); }
+    td.proc-weight { font-weight: 600; color: var(--warn); }
     td.value { font-weight: 700; color: var(--ok); }
     .hidden { display: none; }
   </style>
@@ -132,7 +127,7 @@
   <div class="container">
     <h1>STL Jewelry Metal Weight & Value Calculator</h1>
     <p class="subtitle">
-      Calculates cubic volume via <code>mcanet/STL-Volume-Model-Calculator</code> in Pyodide and estimates weight & melt value including processing loss.
+      Calculates cubic volume via <code>mcanet/STL-Volume-Model-Calculator</code> in Pyodide and estimates weight & melt value with processing loss included.
     </p>
 
     <div class="card">
@@ -144,27 +139,21 @@
       </div>
 
       <div class="controls">
-        <div class="control-group">
-          <label for="unitSelect">STL Units:</label>
-          <select id="unitSelect">
-            <option value="mm" selected>Millimeters (mm)</option>
-            <option value="cm">Centimeters (cm)</option>
-            <option value="in">Inches (in)</option>
-          </select>
-        </div>
+        <label for="unitSelect">STL Units:</label>
+        <select id="unitSelect">
+          <option value="mm" selected>Millimeters (mm)</option>
+          <option value="cm">Centimeters (cm)</option>
+          <option value="in">Inches (in)</option>
+        </select>
 
-        <div class="control-group">
-          <label for="priceBasis">Price Basis:</label>
-          <select id="priceBasis">
-            <option value="spot" selected>Spot Price ($/troy oz)</option>
-            <option value="futures">Futures Price ($/troy oz)</option>
-          </select>
-        </div>
+        <label for="priceBasis">Price Basis:</label>
+        <select id="priceBasis">
+          <option value="spot" selected>Spot Price ($/troy oz)</option>
+          <option value="futures">Futures Price ($/troy oz)</option>
+        </select>
 
-        <div class="control-group">
-          <label for="lossPercent">Material Loss (%):</label>
-          <input type="number" id="lossPercent" class="loss-input" step="0.1" min="0" value="10" />
-        </div>
+        <label for="lossRate">Processing Loss (%):</label>
+        <input type="number" id="lossRate" class="loss-input" step="0.1" min="0" max="100" value="10" />
 
         <button type="button" id="refreshPricesBtn">Refresh Live Prices</button>
       </div>
@@ -205,7 +194,7 @@
       </div>
 
       <div id="priceStatus" class="price-note">
-        Using baseline market prices (Dec 2, 2026) and 10% material processing loss. Click "Refresh Live Prices" or edit any field manually.
+        Using baseline market prices (Dec 2, 2026) and 10% processing loss. Click "Refresh Live Prices" to query public spot endpoints or edit any box manually.
       </div>
     </div>
 
@@ -223,10 +212,6 @@
           <div class="stat-label">Volume (mm³)</div>
           <div class="stat-value" id="volMm3">—</div>
         </div>
-        <div class="stat-box">
-          <div class="stat-label">Applied Loss Rate</div>
-          <div class="stat-value" id="appliedLossDisplay">10.0%</div>
-        </div>
       </div>
 
       <table>
@@ -234,8 +219,8 @@
           <tr>
             <th>Metal / Alloy</th>
             <th>Density (g/cm³)</th>
-            <th>Piece Weight (g)</th>
-            <th>Priced Weight w/ Loss (g)</th>
+            <th>Net Weight (g)</th>
+            <th>Valued Weight w/ Loss (g)</th>
             <th>Unit Price</th>
             <th>Est. Metal Value</th>
           </tr>
@@ -268,11 +253,11 @@
     const fileInput = document.getElementById("fileInput");
     const unitSelect = document.getElementById("unitSelect");
     const priceBasisEl = document.getElementById("priceBasis");
-    const lossPercentEl = document.getElementById("lossPercent");
+    const lossRateEl = document.getElementById("lossRate");
     const resultsCard = document.getElementById("resultsCard");
 
-    function getLossRate() {
-      const val = parseFloat(lossPercentEl.value);
+    function getLossPercent() {
+      const val = parseFloat(lossRateEl.value);
       return Number.isFinite(val) && val >= 0 ? val : 0;
     }
 
@@ -330,7 +315,7 @@
             document.getElementById("platSpot").value = xpt.price.toFixed(2);
           }
         }
-        priceStatusEl.textContent = "Updated spot prices where endpoints responded. Futures & base alloys remain editable.";
+        priceStatusEl.textContent = "Updated spot prices where endpoints responded. Futures, loss %, & base alloys remain editable.";
         priceStatusEl.style.color = "#4ade80";
       } catch (err) {
         priceStatusEl.textContent = "Live endpoint blocked or offline; using current/manual spot & futures prices.";
@@ -440,4 +425,99 @@
       } catch (err) {
         statusEl.textContent = "Error loading Python environment: " + err.message;
         statusEl.style.color = "#f87171";
-        console
+        console.error(err);
+      }
+    }
+
+    function renderResults() {
+      if (lastVolumeRaw === null) return;
+
+      const unit = unitSelect.value;
+      let volumeCm3 = lastVolumeRaw;
+      if (unit === "mm") {
+        volumeCm3 = lastVolumeRaw / 1000.0;
+      } else if (unit === "in") {
+        volumeCm3 = lastVolumeRaw * 16.387064;
+      }
+      const volumeMm3 = volumeCm3 * 1000.0;
+      const lossMultiplier = 1 + getLossPercent() / 100.0;
+
+      document.getElementById("fileName").textContent = lastFileName;
+      document.getElementById("volCm3").textContent = volumeCm3.toFixed(4) + " cm³";
+      document.getElementById("volMm3").textContent = volumeMm3.toFixed(2) + " mm³";
+
+      const tbody = document.getElementById("metalTableBody");
+      tbody.innerHTML = "";
+
+      METALS.forEach(metal => {
+        const netWeightGrams = volumeCm3 * metal.density;
+        const valuedWeightGrams = netWeightGrams * lossMultiplier;
+        const pricePerGram = getPricePerGram(metal);
+        const totalValue = valuedWeightGrams * pricePerGram;
+
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${metal.name}</td>
+          <td class="num">${metal.density.toFixed(2)}</td>
+          <td class="num weight">${netWeightGrams.toFixed(2)} g</td>
+          <td class="num proc-weight">${valuedWeightGrams.toFixed(2)} g</td>
+          <td class="num">$${pricePerGram.toFixed(2)}/g</td>
+          <td class="num value">$${totalValue.toFixed(2)}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+
+      resultsCard.classList.remove("hidden");
+    }
+
+    async function handleFile(file) {
+      if (!file || !pyodide) return;
+      statusEl.textContent = `Calculating volume for ${file.name}...`;
+      statusEl.style.color = "#38bdf8";
+
+      try {
+        const arrayBuffer = await file.arrayBuffer();
+        const uint8View = new Uint8Array(arrayBuffer);
+        const tempPath = "/tmp/uploaded_model.stl";
+        pyodide.FS.writeFile(tempPath, uint8View);
+
+        const rawVol = await pyodide.runPythonAsync(`get_stl_volume("${tempPath}")`);
+        lastVolumeRaw = Math.abs(rawVol);
+        lastFileName = file.name;
+        renderResults();
+
+        statusEl.textContent = "Calculation complete.";
+        statusEl.style.color = "#4ade80";
+      } catch (err) {
+        statusEl.textContent = "Failed to parse STL file: " + err.message;
+        statusEl.style.color = "#f87171";
+        console.error(err);
+      }
+    }
+
+    dropZone.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", (e) => handleFile(e.target.files[0]));
+    unitSelect.addEventListener("change", renderResults);
+    priceBasisEl.addEventListener("change", renderResults);
+    lossRateEl.addEventListener("input", renderResults);
+    document.getElementById("refreshPricesBtn").addEventListener("click", fetchLivePrices);
+
+    document.querySelectorAll(".prices-grid input").forEach(inp => {
+      inp.addEventListener("input", renderResults);
+    });
+
+    dropZone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropZone.classList.add("dragover");
+    });
+    dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
+    dropZone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropZone.classList.remove("dragover");
+      if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+    });
+
+    initPyodideAndPackage();
+  </script>
+</body>
+</html>
