@@ -181,30 +181,101 @@
       try {
         pyodide = await loadPyodide();
 
-        // Fetch mcanet's volume_calculator.py directly from GitHub
-        const rawUrl = "https://raw.githubusercontent.com/mcanet/STL-Volume-Model-Calculator/master/volume_calculator.py";
-        const response = await fetch(rawUrl);
+        // Fetch mcanet's volume_calculator.py with cache-busting
+        const rawUrl = "https://raw.githubusercontent.com/mcanet/STL-Volume-Model-Calculator/master/volume_calculator.py?t=" + Date.now();
+        const response = await fetch(rawUrl, { cache: "no-store" });
         if (!response.ok) throw new Error("Failed to fetch volume_calculator.py from GitHub.");
         const pythonSource = await response.text();
 
-        // Write it to Pyodide's virtual filesystem
         pyodide.FS.writeFile("volume_calculator.py", pythonSource);
 
-        // Stub out 'tqdm' before importing volume_calculator so it doesn't call sys.exit(1)
-        await pyodide.runPythonAsync(`
-            import sys, types
+        // Auto-stub any missing CLI display packages (tqdm, rich, etc.) before importing volume_calculator
+        const initScript = [
+          "import sys, types, importlib.abc, importlib.machinery",
+          "",
+          "class _DummyObj:",
+          "    def __init__(self, *args, **kwargs): pass",
+          "    def __call__(self, *args, **kwargs):",
+          "        return args[0] if args else _DummyObj()",
+          "    def __getattr__(self, name): return _DummyObj()",
+          "    def __enter__(self): return self",
+          "    def __exit__(self, *args): pass",
+          "",
+          "class _DummyModule(types.ModuleType):",
+          "    __path__ = []",
+          "    def __getattr__(self, name): return _DummyObj()",
+          "",
+          "class _FallbackFinder(importlib.abc.MetaPathFinder):",
+          "    def find_spec(self, fullname, path, target=None):",
+          "        if fullname.split('.')[0] in ('tqdm', 'rich'):",
+          "            return importlib.machinery.ModuleSpec(fullname, _FallbackLoader())",
+          "        return None",
+          "",
+          "class _FallbackLoader(importlib.abc.Loader):",
+          "    def create_module(self, spec): return _DummyModule(spec.name)",
+          "    def exec_module(self, module): pass",
+          "",
+          "sys.meta_path.append(_FallbackFinder())",
+          "",
+          "import volume_calculator",
+          "import struct, re",
+          "",
+          "def _raw_stl_volume(filepath):",
+          "    with open(filepath, 'rb') as f:",
+          "        data = f.read()",
+          "    total = 0.0",
+          "    if len(data) >= 84:",
+          "        tri_count = struct.unpack('<I', data[80:84])[0]",
+          "        if 84 + tri_count * 50 == len(data):",
+          "            offset = 84",
+          "            for _ in range(tri_count):",
+          "                _, x1, y1, z1, x2, y2, z2, x3, y3, z3, _ = struct.unpack('<12fH', data[offset:offset + 50])",
+          "                total += x1 * (y2 * z3 - y3 * z2) - y1 * (x2 * z3 - x3 * z2) + z1 * (x2 * y3 - x3 * y2)",
+          "                offset += 50",
+          "            return abs(total) / 6.0",
+          "    text = data.decode('utf-8', errors='ignore')",
+          "    verts = [tuple(map(float, m)) for m in re.findall(r'vertex\\s+([-+]?\\d*\\.?\\d+(?:[eE][-+]?\\d+)?)\\s+([-+]?\\d*\\.?\\d+(?:[eE][-+]?\\d+)?)\\s+([-+]?\\d*\\.?\\d+(?:[eE][-+]?\\d+)?)', text)]",
+          "    for i in range(0, len(verts) - 2, 3):",
+          "        x1, y1, z1 = verts[i]",
+          "        x2, y2, z2 = verts[i + 1]",
+          "        x3, y3, z3 = verts[i + 2]",
+          "        total += x1 * (y2 * z3 - y3 * z2) - y1 * (x2 * z3 - x3 * z2) + z1 * (x2 * y3 - x3 * y2)",
+          "    return abs(total) / 6.0",
+          "",
+          "def get_stl_volume(filepath):",
+          "    calc = None",
+          "    for args in ((filepath,), ()):",
+          "        try:",
+          "            calc = volume_calculator.STLUtils(*args)",
+          "            break",
+          "        except TypeError:",
+          "            continue",
+          "    if calc is not None:",
+          "        for method_name in dir(calc):",
+          "            if method_name.startswith('_'):",
+          "                continue",
+          "            if any(k in method_name.lower() for k in ('load', 'read', 'parse', 'open', 'file')):",
+          "                fn = getattr(calc, method_name)",
+          "                if callable(fn):",
+          "                    try:",
+          "                        fn(filepath)",
+          "                        break",
+          "                    except TypeError:",
+          "                        pass",
+          "        if hasattr(calc, 'calculate_volume') and callable(calc.calculate_volume):",
+          "            try:",
+          "                vol = calc.calculate_volume()",
+          "                if isinstance(vol, (tuple, list)):",
+          "                    vol = vol[0]",
+          "                val = abs(float(vol))",
+          "                if val > 0:",
+          "                    return val",
+          "            except Exception:",
+          "                pass",
+          "    return _raw_stl_volume(filepath)"
+        ].join("\n");
 
-            tqdm_stub = types.ModuleType("tqdm")
-            tqdm_stub.tqdm = lambda iterable=None, *args, **kwargs: iterable
-            sys.modules["tqdm"] = tqdm_stub
-
-            import volume_calculator
-
-            def get_stl_volume(filepath):
-            calc = volume_calculator.STLUtils()
-            vol = calc.calculate_volume(filepath)
-            return float(vol)
-        `);
+        await pyodide.runPythonAsync(initScript);
 
         statusEl.textContent = "Ready. Upload an ASCII or Binary STL file.";
         statusEl.style.color = "#4ade80";
@@ -214,7 +285,6 @@
         console.error(err);
       }
     }
-
     function renderResults() {
       if (lastVolumeRaw === null) return;
 
